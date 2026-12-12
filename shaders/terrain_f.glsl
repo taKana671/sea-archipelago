@@ -4,7 +4,6 @@ uniform sampler2D tex_ground;
 uniform sampler2D tex_rock1;
 uniform sampler2D tex_rock2;
 uniform sampler2D tex_rock3;
-uniform sampler2D tex_heightfield;
 uniform sampler2D tex_mask;
 
 in vec2 terrain_uv;
@@ -32,6 +31,12 @@ vec4 getTriplanarBlend(sampler2D tex, vec3 pos, vec3 normal) {
 
 void main() {
     float mask = texture(tex_mask, terrain_uv).r; 
+
+    if (mask < 0.005) {
+        discard;
+        return;
+    }
+
     vec3 calculated_normal = normalize(cross(dFdx(vtx_pos), dFdy(vtx_pos)));
 
     vec4 color_ground = getTriplanarBlend(tex_ground, vtx_pos, calculated_normal);
