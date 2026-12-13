@@ -7,7 +7,7 @@ import numpy as np
 from panda3d.bullet import BulletRigidBodyNode
 from panda3d.bullet import BulletConvexHullShape, BulletHeightfieldShape, BulletCylinderShape, ZUp
 from panda3d.core import NodePath, PandaNode
-from panda3d.core import BitMask32, Vec3, Point3, LColor, Vec2, LVecBase2f
+from panda3d.core import BitMask32, Vec3, Point3, LColor, Vec2
 from panda3d.core import PNMImage, Texture, TextureStage
 from panda3d.core import SamplerState, TransformState
 from panda3d.core import GeoMipTerrain
@@ -24,35 +24,63 @@ from voronoi_generator.voronoi_2d import Polygon2DMixin
 from voronoi_generator.voronoi_2d import VoronoiSitesGenerator, RoundedVoronoiGenerator
 
 
-class ImageAssets(StrEnum):
+class BaseImage(StrEnum):
 
-    @classmethod
-    def iter_load(cls):
-        for mem in cls:
-            tex = base.loader.load_texture(f'textures/{mem.value}')
-            tex_name = mem.name.lower()
-            yield (tex_name, tex)
+    def load(self):
+        return base.loader.load_texture(f'textures/{self}')
 
 
-class BottomIslandTextures(ImageAssets):
+class RockPillarTextures(BaseImage):
+    """Since the field names must match those in the shader,
+       they must begin with “TEX_”.
+    """
 
     TEX_GROUND = 'grass_01.jpg'
     TEX_ROCK1 = 'tex_stone.png'
     TEX_ROCK2 = "tex_cracked.png"
     TEX_ROCK3 = "tex_rock.png"
 
+    @classmethod
+    def iter_load_all(cls):
+        for mem in cls:
+            tex = mem.load()
+            tex_name = mem.name.lower()
+            yield (tex_name, tex)
+
+
+class WaterTextures(BaseImage):
+
+    SURFACE = 'water_02.png'
+
+
+class BrownBuildingTextures(BaseImage):
+
+    FOUNDATION = 'brick_04.jpg'
+    ROOF = 'concrete_09.jpg'
+    WALL1 = 'wall_window1.png'
+    WALL2 = 'wall_window3.png'
+
+    @classmethod
+    def iter_load_walls(cls):
+        for mem in cls:
+            if mem.name.lower().startswith('wall'):
+                yield mem.load()
+
 
 class Sky(NodePath):
 
-    def __init__(self, sun_dir):
+    def __init__(self, sun_dir, radius=100):
         super().__init__(PandaNode('sky'))
-        self.sphere = Sphere(radius=100.0).create()
+        self.create_sphere(radius)
+        self.setup_shader(sun_dir)
+
+    def create_sphere(self, radius):
+        self.sphere = Sphere(radius=radius).create()
         self.sphere.reparent_to(self)
         self.sphere.set_bin('background', 0)
         self.sphere.set_depth_write(False)
         self.sphere.set_light_off()
-        self.sphere.set_fog_off()
-        self.setup_shader(sun_dir)
+        # self.sphere.set_fog_off()
 
     def setup_shader(self, sun_dir):
         shader = Shader.load(Shader.SL_GLSL, 'shaders/sky_v.glsl', 'shaders/sky_f.glsl')
@@ -65,27 +93,22 @@ class Sky(NodePath):
 
 class Water(NodePath):
 
-    def __init__(self, w=1024, d=1024, segs_w=256, segs_d=256):
+    def __init__(self, water_tex, w=1024, d=1024, segs_w=256, segs_d=256):
         super().__init__(PandaNode('water'))
-        plane = Plane(w, d, segs_w, segs_d)
-        self.model = plane.create()
-        self.model.reparent_to(self)
-        self.model.set_transparency(TransparencyAttrib.M_alpha)
+        self.create_plane(w, d, segs_w, segs_d)
+        self.setup_shader(water_tex, w, d)
 
-        self.model.set_shader(Shader.load(
-            Shader.SL_GLSL, vertex='shaders/water_v.glsl', fragment='shaders/water_f.glsl'))
-        tex = base.loader.load_texture('textures/water_02.png')
-        self.model.set_shader_input('water_tex', tex)
+    def create_plane(self, w, d, segs_w, segs_d):
+        self.plane = Plane(w, d, segs_w, segs_d).create()
+        self.plane.reparent_to(self)
+        self.plane.set_transparency(TransparencyAttrib.M_alpha)
 
-        self.model.set_shader_input('u_plane_size', Vec2(float(w), float(d)))
-
-        # mesh = BulletTriangleMesh()
-        # mesh.add_geom(self.model.node().get_geom(0))
-        # shape = BulletTriangleMeshShape(mesh, dynamic=False)
-        # self.node().add_shape(shape)
-
-        # self.node().set_mass(0)
-        # self.set_collide_mask(BitMask32.bit(1))
+    def setup_shader(self, water_tex, w, d):
+        shader = Shader.load(Shader.SL_GLSL, 'shaders/water_v.glsl', 'shaders/water_f.glsl')
+        self.plane.set_shader(shader)
+        tex = water_tex.SURFACE.load()
+        self.plane.set_shader_input('water_tex', tex)
+        self.plane.set_shader_input('u_plane_size', Vec2(float(w), float(d)))
 
 
 class Terrain:
@@ -140,18 +163,22 @@ class Terrain:
         t = random.uniform(0, 1000)
 
         maker = RoundedVoronoiRockPillarsHeightmap(
-            grid=self.grid, size=self.size, blur=None, tp=10, t=t, random_height=True)
+            grid=self.grid,
+            size=self.size,
+            blur=None,
+            tp=10,
+            t=t,
+            random_height=True
+        )
 
+        # Create heightmap.
         arr = maker.create_heightmap(bit=8)
         blender = SimplexNoiseBlending(debug=False, noise_scale=100, noise_intensity=100)
         heightmap_img = blender.blend(arr)
-        # heightmap_img = np.stack([heightmap_img * 3, axis=-1) Convert to a 3-dimensional array
 
-        maker = RoundedVoronoiRockPillarsHeightmap(
-            grid=self.grid, size=self.size, blur=None, tp=10, t=t, random_height=False)
-
+        # Create texmap
+        maker.random_height = False
         texmap_img = maker.create_heightmap(bit=8)
-        # texmap_img = np.stack([heightmap_img] * 3, axis=-1)
 
         if debug:
             cv2.imwrite('heightmap.png', heightmap_img)
@@ -159,7 +186,7 @@ class Terrain:
 
         return heightmap_img, texmap_img
 
-    def generate(self, heightmap_path=None, texmap_path=None, debug=False):
+    def generate(self, terrain_tex, heightmap_path=None, texmap_path=None, debug=False):
         heightmap_img = texmap_img = None
 
         if heightmap_path and texmap_path:
@@ -169,7 +196,7 @@ class Terrain:
             heightmap_img, texmap_img = self.create_heightmap_and_texmap(debug)
 
         self.create_terrain(heightmap_img)
-        self.setup_shader(texmap_img)
+        self.setup_shader(texmap_img, terrain_tex)
         return heightmap_img, texmap_img
 
     def create_terrain(self, img):
@@ -208,7 +235,7 @@ class Terrain:
         self.terrain_np.set_pos_hpr(pos, hpr)
         self.terrain_np.reparent_to(self.parent)
 
-    def setup_shader(self, img):
+    def setup_shader(self, img, terrain_tex):
         img = cv2.GaussianBlur(img, (11, 11), 0)
         texmap = self.generate_texture_from_img(img)
 
@@ -224,7 +251,7 @@ class Terrain:
         self.root.set_shader_input("terrain_size", self.heightmap_size.x)
         self.root.set_shader_input('tex_mask', texmap)
 
-        for tex_name, tex in BottomIslandTextures.iter_load():
+        for tex_name, tex in terrain_tex.iter_load_all():
             tex.setMinfilter(SamplerState.FT_linear_mipmap_linear)
             tex.set_anisotropic_degree(16)
             tex.wrap_u = SamplerState.WM_repeat
@@ -384,7 +411,7 @@ class Building(TownScapingMixin):
         model.set_tex_scale(TextureStage.get_default(), (su, sv))
         model.set_texture(tex)
 
-        self.assemble(model, pos, 'foundtion')
+        self.assemble(model, pos, 'foundation')
         return pos
 
     def create_wall(self, vertices, pos, tex):
@@ -428,27 +455,19 @@ class Building(TownScapingMixin):
 
 class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
 
-    def __init__(self, parent, area_ratio=0.7, foundation_h=15, wall_h=10):
+    def __init__(self, parent, building_tex, area_ratio=0.7, foundation_h=15, wall_h=10):
         self.parent = parent
         self.area_ratio = area_ratio
         self.foundation_h = foundation_h
         self.wall_h = wall_h
-
         self.building_floors = [1, 2]
         self.first_building_floors = None
-        self.create_textures()
+        self.create_textures(building_tex)
 
-    def load_tex(self, file_name):
-        return base.loader.load_texture(f'textures/{file_name}')
-
-    def create_textures(self):
-        self.tex_foundation = self.load_tex('brick_04.jpg')
-        self.tex_roof = self.load_tex('concrete_09.jpg')
-        self.tex_walls = [
-            self.load_tex('wall_window1.png'),  # most decorative
-            # self.load_tex('wall_window2.png'),  # a little decorative
-            self.load_tex('wall_window3.png'),  # square
-        ]
+    def create_textures(self, building_tex):
+        self.tex_foundation = building_tex.FOUNDATION.load()
+        self.tex_roof = building_tex.ROOF.load()
+        self.tex_walls = [tex_wall for tex_wall in building_tex.iter_load_walls()]
 
     def create_building(self, num, img_size, sorted_pts, offset_pos):
         # Make sure that only the second building is a different height from the first one,
@@ -482,7 +501,7 @@ class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
 
         hmap_size, _ = heightmap_img.shape[:2]
         hmap_offset = hmap_size / 2.0
-        non_builing_contours = []
+        non_building_contours = []
 
         tree_hmap = np.zeros_like(heightmap_img, dtype=np.uint8)
         draw_pts_li = []
@@ -491,7 +510,7 @@ class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
         for i, (center, vertices) in enumerate(self.generate_contour_vertices(heightmap_img)):
 
             if i % 2 == 1:
-                non_builing_contours.append((center, vertices))
+                non_building_contours.append((center, vertices))
                 continue
 
             world_cx = center[0] - hmap_offset
@@ -508,7 +527,7 @@ class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
             # (the area where buildings will be constructed) to white.
             offset_region = np.array([world_cx + hmap_offset, world_cy + hmap_offset])
             draw_pts = region * hmap_size + offset_region
-            cv2.fillConvexPoly(tree_hmap, draw_pts.astype(np.int32), color=(255, 255, 255))
+            cv2.fillConvexPoly(tree_hmap, draw_pts.astype(np.int32), color=255)
 
             num = 0
             for pts in RoundedVoronoiGenerator(
@@ -526,10 +545,10 @@ class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
                 num += 1
 
         # Color the building areas black so that the areas outside the building remain white.
-        cv2.fillPoly(tree_hmap, draw_pts_li, color=(0, 0, 0))
+        cv2.fillPoly(tree_hmap, draw_pts_li, color=0)
         self.plant_trees(tree_hmap, hmap_offset)
 
-        return non_builing_contours
+        return non_building_contours
 
 
 class Vegetation:
@@ -548,7 +567,7 @@ class Vegetation:
     def create_vegetation_map(self, heightmap_img, contours_li):
         """Create a vegetation map from hegitmap image.
             Args:
-                heightmap_arr (numpy.ndarray): A grayscale heightmap image.
+                heightmap_img (numpy.ndarray): A grayscale heightmap image.
                 contours_li (list): A list of (center, contour vertices).
                     center is a numpy.ndarray whose shape is (2,).
                     contour vertices is a numpy.ndarray that stores xy coordinates.
@@ -684,21 +703,23 @@ class Vegetation:
 
 class SkyRockPillars(NodePath):
 
-    def __init__(self):
+    def __init__(self, size=257, grid=3, height=100, heightmap_path=None, texmap_path=None, debug=False):
         super().__init__(BulletRigidBodyNode('rock_pillars'))
         self.node().set_mass(0)
         self.set_collide_mask(BitMask32.bit(1))
+        self.create_rock_pillars(size, grid, height, heightmap_path, texmap_path, debug)
 
-    def generate(self, size=257, grid=3, height=100, heightmap_path=None, texmap_path=None, debug=False):
+    def create_rock_pillars(self, size, grid, height, heightmap_path, texmap_path, debug):
         self.terrain = Terrain(parent=self, size=size, grid=grid, height=height)
-        heightmap_img, texmap_img = self.terrain.generate(heightmap_path, texmap_path, debug)
+        heightmap_img, texmap_img = self.terrain.generate(RockPillarTextures, heightmap_path, texmap_path, debug)
+        # To use raycasting to determine where to plant a tree in TownScape, first attach it to bulletWorld.
         base.world.attach(self.node())
 
-        town = TownScape(parent=self)
-        non_builing_contours = town.generate(texmap_img)
+        town = TownScape(parent=self, building_tex=BrownBuildingTextures)
+        non_building_contours = town.generate(texmap_img)
 
         vegetation = Vegetation(self)
-        vegetation.generate(heightmap_img, non_builing_contours)
+        vegetation.generate(heightmap_img, non_building_contours)
 
 
 class Scene(NodePath):
@@ -713,21 +734,21 @@ class Scene(NodePath):
     def create_rock_pillars(self):
         heightmap_path = 'terrain/8bit_SimplexNoiseBlending_20261123102857.png'
         texmap_path = 'terrain/8bit_rock_pillars_texmap_20261109094835.png'
-        rock_pillars = SkyRockPillars()
+        # rock_pillars = SkyRockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
+        rock_pillars = SkyRockPillars(debug=True)
         # rock_pillars.generate(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=False)
-        rock_pillars.generate(debug=True)
+        # rock_pillars.generate(debug=True)
         rock_pillars.reparent_to(base.render)
         rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
 
         # # for x, y in ([128, 128], [-128, 128], [-128, -128], [128, -128]):
         # for x, y in ([128, 128], [-128, 128]):
-        #     rock_pillars = SkyRockPillars()
-        #     rock_pillars.generate(debug=True)
-        #     rock_pillars.reparent_to(base.render)
+        #     rock_pillars = SkyRockPillars(debug=True)
         #     rock_pillars.set_pos(x, y, rock_pillars.terrain.height / 2)
+        #     rock_pillars.reparent_to(base.render)
 
     def create_sea(self):
-        self.sea = Water()
+        self.sea = Water(WaterTextures)
         self.sea.set_pos(Point3(0, 0, 15))
         self.sea.reparent_to(self)
 
@@ -736,18 +757,21 @@ class Scene(NodePath):
         self.sky = Sky(sun_dir)
         self.sky.reparent_to(self)
 
-    def setup_light(self):
+    def setup_light(self, debug=False):
         ambient_light = NodePath(AmbientLight('ambient_light'))
         ambient_light.reparent_to(base.render)
-        ambient_light.node().set_color(LColor(0.6, 0.6, 0.6, 1.0))
+        ambient_light.node().set_color(LColor(0.4, 0.4, 0.4, 1.0))
         base.render.set_light(ambient_light)
 
         directional_light = NodePath(DirectionalLight('directional_light'))
         directional_light.node().get_lens().set_film_size(200, 200)
-        directional_light.node().get_lens().set_near_far(1, 100)
+        directional_light.node().get_lens().set_near_far(10, 600)
         directional_light.node().set_color(LColor(1, 1, 1, 1))
-        directional_light.set_pos_hpr(Point3(0, 0, 300), Vec3(-30, -45, 0))
-        directional_light.node().show_frustum()
+        directional_light.set_pos_hpr(Point3(0, 0, 300), Vec3(45, -30, 0))
+
         base.render.set_light(directional_light)
         directional_light.node().set_shadow_caster(True)
         base.render.set_shader_auto()
+
+        if debug:
+            directional_light.node().show_frustum()
