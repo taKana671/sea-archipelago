@@ -157,6 +157,7 @@ class Terrain:
             print('All images must be the same size in both height and width.')
             return None, None
 
+        self.size = hh
         return heightmap_img, texmap_img
 
     def create_heightmap_and_texmap(self, debug):
@@ -214,10 +215,9 @@ class Terrain:
         self.terrain.set_min_level(2)
         self.terrain.set_focal_point(base.camera)
 
-        # size_x, size_y = img.get_size()
-        self.heightmap_size = pnm_img.get_size()
-        x = (self.heightmap_size.x - 1) / 2
-        y = (self.heightmap_size.y - 1) / 2
+        size_x, size_y = pnm_img.get_size()
+        x = (size_x - 1) / 2
+        y = (size_y - 1) / 2
 
         pos = Point3(-x, -y, -(self.height / 2))
         self.terrain_scale = Vec3(1, 1, self.height)
@@ -248,7 +248,7 @@ class Terrain:
         self.root.set_shader(shader)
 
         self.root.set_shader_input("height_scale", self.height)
-        self.root.set_shader_input("terrain_size", self.heightmap_size.x)
+        self.root.set_shader_input("terrain_size", self.size)
         self.root.set_shader_input('tex_mask', texmap)
 
         for tex_name, tex in terrain_tex.iter_load_all():
@@ -268,14 +268,13 @@ class Terrain:
                 LVector3f: Normalized normal
         """
         sx, sy, sz = self.terrain_scale
-        w, h = self.heightmap_size
 
         # Limit the top, bottom, left, and right indexes
         # so they do not extend beyond the boundaries.
         px0 = max(0, px - 1)
-        px1 = min(w - 1, px + 1)
+        px1 = min(self.size - 1, px + 1)
         py0 = max(0, py - 1)
-        py1 = min(h - 1, py + 1)
+        py1 = min(self.size - 1, py + 1)
 
         # Apply the scale sz and retrieve the height (Z) in actual world coordinates.
         z_left = self.terrain.get_elevation(px0, py) * sz
@@ -296,18 +295,53 @@ class Terrain:
         return normal
 
     def get_terrain_z(self, px, py):
-        """Retrieve terrain elevation from the pixel coordinates (indices of a numpy.ndarray)
+        """Retrieve terrain elevation from the pixel coordinates.
            of a height map image.
 
             Args:
-                px, py(int): Indices of a numpy.ndarray(heightmap image)
+                px, py(float): Coordinates in pixels.
         """
         raw_z = self.terrain.get_elevation(px, py)
         z = raw_z * self.terrain_scale.z - self.terrain_scale.z / 2
         return z
 
+    def shift_coordinates(self, x, y):
+        dist = (self.size - 1) / 2
+        return x + dist, y + dist
 
-class TownScapingMixin:
+
+class Tree:
+
+    def __init__(self, parent, file_path='firtree/tree1.bam', scale=Vec3(2)):
+        self.parent = parent
+        self.scale = scale
+        self.model = base.loader.load_model(f'models/{file_path}')
+
+    def generate(self, x, y):
+        px, py = self.parent.terrain.shift_coordinates(x, y)
+        z = self.parent.terrain.get_terrain_z(px, py)
+        pos = Point3(x, y, z - 1)
+
+        hpr = Vec3(random.uniform(0, 360), 0, 0)
+        tree = self.model.copy_to(self.parent)
+        tree.set_pos_hpr_scale(pos, hpr, self.scale)
+
+        end, tip = tree.get_tight_bounds()
+        size = tip - end
+        shape_offset = Vec3(0, 0, size.z / 2.0 - 1)
+
+        shape = BulletCylinderShape(2.0, size.z, ZUp)
+        self.parent.node().add_shape(shape, TransformState.make_pos(pos + shape_offset))
+
+
+class Building:
+
+    def __init__(self, parent, foundation_h, wall_h, number, floors):
+        self.parent = parent
+        self.foundation_h = foundation_h
+        self.wall_h = wall_h
+        self.number = number
+        self.floors = floors
 
     def get_terrain_z(self, world_cx, world_cy, from_z=150, to_z=0, b=1):
         from_pos = Point3(world_cx, world_cy, from_z)
@@ -321,43 +355,6 @@ class TownScapingMixin:
             shape_part = result.get_shape_part()
             pos = result.get_hit_pos()
             return shape_part, pos
-
-
-class Tree(TownScapingMixin):
-
-    def __init__(self, parent, file_path='firtree/tree1.bam', scale=Vec3(2)):
-        self.parent = parent
-        self.scale = scale
-        self.model = base.loader.load_model(f'models/{file_path}')
-
-    def generate(self, x, y):
-        shape_part, hit_pos = self.get_terrain_z(x, y)
-
-        if shape_part == -1:
-            print('Hit ConvexHullShape')
-            return
-
-        hpr = Vec3(random.uniform(0, 360), 0, 0)
-        tree = self.model.copy_to(self.parent)
-        tree.set_pos_hpr_scale(hit_pos, hpr, self.scale)
-
-        end, tip = tree.get_tight_bounds()
-        size = tip - end
-        shape_offset = Vec3(0, 0, size.z / 2.0 - 1)
-
-        shape = BulletCylinderShape(2.0, size.z, ZUp)
-        self.parent.node().add_shape(shape, TransformState.make_pos(
-            hit_pos + shape_offset))
-
-
-class Building(TownScapingMixin):
-
-    def __init__(self, parent, foundation_h, wall_h, number, floors):
-        self.parent = parent
-        self.foundation_h = foundation_h
-        self.wall_h = wall_h
-        self.number = number
-        self.floors = floors
 
     def calc_tex_scale(self, total_length, distance):
         """Calculate texture scale.
@@ -402,8 +399,9 @@ class Building(TownScapingMixin):
 
         # Building position
         pos = Point3(*prism.center) + offset_pos
-        _, pos = self.get_terrain_z(pos.x, pos.y)
-        pos.z -= 10
+        px, py = self.parent.terrain.shift_coordinates(pos.x, pos.y)
+        z = self.parent.terrain.get_terrain_z(px, py)
+        pos.z = z - 10
 
         # Set texture.
         su = self.calc_tex_scale(prism.edge_length, 25)
@@ -713,7 +711,7 @@ class SkyRockPillars(NodePath):
         self.terrain = Terrain(parent=self, size=size, grid=grid, height=height)
         heightmap_img, texmap_img = self.terrain.generate(RockPillarTextures, heightmap_path, texmap_path, debug)
         # To use raycasting to determine where to plant a tree in TownScape, first attach it to bulletWorld.
-        base.world.attach(self.node())
+        # base.world.attach(self.node())
 
         town = TownScape(parent=self, building_tex=BrownBuildingTextures)
         non_building_contours = town.generate(texmap_img)
@@ -734,11 +732,12 @@ class Scene(NodePath):
     def create_rock_pillars(self):
         heightmap_path = 'terrain/8bit_SimplexNoiseBlending_20261123102857.png'
         texmap_path = 'terrain/8bit_rock_pillars_texmap_20261109094835.png'
-        # rock_pillars = SkyRockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
-        rock_pillars = SkyRockPillars(debug=True)
+        rock_pillars = SkyRockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
+        # rock_pillars = SkyRockPillars(debug=True)
         # rock_pillars.generate(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=False)
         # rock_pillars.generate(debug=True)
         rock_pillars.reparent_to(base.render)
+        base.world.attach(rock_pillars.node())
         rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
 
         # # for x, y in ([128, 128], [-128, 128], [-128, -128], [128, -128]):
