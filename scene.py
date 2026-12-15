@@ -312,8 +312,9 @@ class Terrain:
 
 class Tree:
 
-    def __init__(self, parent, file_path='firtree/tree1.bam', scale=Vec3(2)):
+    def __init__(self, parent, file_path, trunk_radius=1.5, scale=Vec3(2)):
         self.parent = parent
+        self.trunk_radius = trunk_radius
         self.scale = scale
         self.model = base.loader.load_model(f'models/{file_path}')
 
@@ -330,7 +331,7 @@ class Tree:
         size = tip - end
         shape_offset = Vec3(0, 0, size.z / 2.0 - 1)
 
-        shape = BulletCylinderShape(2.0, size.z, ZUp)
+        shape = BulletCylinderShape(self.trunk_radius, size.z, ZUp)
         self.parent.node().add_shape(shape, TransformState.make_pos(pos + shape_offset))
 
 
@@ -453,8 +454,9 @@ class Building:
 
 class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
 
-    def __init__(self, parent, building_tex, area_ratio=0.7, foundation_h=15, wall_h=10):
+    def __init__(self, parent, building_tex, tree, area_ratio=0.7, foundation_h=15, wall_h=10):
         self.parent = parent
+        self.tree = tree
         self.area_ratio = area_ratio
         self.foundation_h = foundation_h
         self.wall_h = wall_h
@@ -486,10 +488,10 @@ class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
 
     def plant_trees(self, tree_hmap, hmap_offset):
         centroids = self.find_connected_region_centroids(tree_hmap, debug=True)
-        tree = Tree(self.parent)
+        # tree = Tree(self.parent)
 
         for x, y in centroids:
-            tree.generate(x - hmap_offset, y - hmap_offset)
+            self.tree.generate(x - hmap_offset, y - hmap_offset)
 
     def generate(self, heightmap_img):
         if heightmap_img.ndim == 3:
@@ -549,11 +551,47 @@ class TownScape(ProcessHeightmapMixin, Polygon2DMixin):
         return non_building_contours
 
 
+class Plant:
+
+    def __init__(self, parent, file_path, scale=0.1, color_scale=None):
+        self.parent = parent
+        self.file_path = file_path
+        self.scale = scale
+        self.color_scale = color_scale
+
+    def generate(self, matrices):
+        arr_matrices = np.array(matrices, dtype=np.float32)
+        raw_buffer_data = arr_matrices.tobytes()
+        model = base.loader.load_model(self.file_path)
+
+        if self.color_scale is not None:
+            model.set_color(1, 1, 1, 1)
+            model.set_color_scale(*self.color_scale, 1)
+
+        model.flatten_light()
+        model.reparent_to(self.parent)
+        model.set_pos_hpr(Point3(0), Vec3(0))
+
+        # Prevent curling.
+        for geom_np in model.find_all_matches("**/+GeomNode"):
+            geom_nd = geom_np.node()
+            geom_nd.set_bounds(OmniBoundingVolume())
+            geom_nd.set_final(True)
+
+        # Set the number of instances.
+        instance_cnt = len(matrices)
+        model.set_instance_count(instance_cnt)
+        # Set shader.
+        model.set_shader(Shader.load(Shader.SL_GLSL, vertex='shaders/instancing_v.glsl', fragment='shaders/instancing_f.glsl'))
+        model.set_shader_input("instanced_object", ShaderBuffer('DataBuffer', raw_buffer_data, GeomEnums.UH_static))
+
+
 class Vegetation:
 
-    def __init__(self, parent, area_ratio=0.85, lower_limit=0.2, upper_limit=0.95,
+    def __init__(self, parent, plant, area_ratio=0.85, lower_limit=0.2, upper_limit=0.95,
                  density_thres=0.7, lower_dens=0.1, highter_dens=0.3, power=2):
         self.parent = parent
+        self.plant = plant
         self.area_ratio = area_ratio
         self.lower_limit = lower_limit
         self.upper_limit = upper_limit
@@ -612,40 +650,12 @@ class Vegetation:
         for y, x in indices:
             normal = self.parent.terrain.calc_normal_from_heightmap(x, y)
             z = self.parent.terrain.get_terrain_z(x, y)
-            pos = Point3(x - offset_x, y - offset_y, z)
+            pos = Point3(x - offset_x, y - offset_y, z - 0.5)
 
-            mat_data = self.transform_plant(pos, normal)
+            mat_data = self.transform_plant_fast(pos, normal)
             mat_plants.append(mat_data)
 
-        # color_scale = LColor(1.1, 1.4, 1.1, 1.0)
-        self.create_model(mat_plants)
-
-    def create_model(self, matrices, color_scale=None):
-        arr_matrices = np.array(matrices, dtype=np.float32)
-        raw_buffer_data = arr_matrices.tobytes()
-        model = base.loader.load_model('models/plants1/plants1.egg')
-        # model = base.loader.load_model('models/shrubbery/shrubbery.egg')
-
-        if color_scale is not None:
-            model.set_color(1, 1, 1, 1)
-            model.set_color_scale(*color_scale, 1)
-
-        model.flatten_light()
-        model.reparent_to(self.parent)
-        model.set_pos_hpr(Point3(0), Vec3(0))
-
-        # Prevent curling.
-        for geom_np in model.find_all_matches("**/+GeomNode"):
-            geom_nd = geom_np.node()
-            geom_nd.set_bounds(OmniBoundingVolume())
-            geom_nd.set_final(True)
-
-        # Set the number of instances.
-        instance_cnt = len(matrices)
-        model.set_instance_count(instance_cnt)
-        # Set shader.
-        model.set_shader(Shader.load(Shader.SL_GLSL, vertex='shaders/instancing_v.glsl', fragment='shaders/instancing_f.glsl'))
-        model.set_shader_input("instanced_object", ShaderBuffer('DataBuffer', raw_buffer_data, GeomEnums.UH_static))
+        self.plant.generate(mat_plants)
 
     def calc_hpr(self, normal):
         up = Vec3.up()
@@ -669,7 +679,7 @@ class Vegetation:
         """
         dummy_np = NodePath('dummy_transform')
         dummy_np.set_pos(pos)
-        dummy_np.set_scale(0.1)
+        dummy_np.set_scale(self.plant.scale)
 
         if (hpr := self.calc_hpr(normal)) is None:
             dummy_np.set_h(random.uniform(0, 360))
@@ -681,7 +691,7 @@ class Vegetation:
         mat_data = [mat.get_cell(r, c) for r in range(4) for c in range(4)]
         return mat_data
 
-    def transform_plant_fast(self, _, pos, normal):
+    def transform_plant_fast(self, pos, normal):
         """Runs quickly because it does not use the dummy NodePath.
         """
         quat = Quat()
@@ -694,12 +704,12 @@ class Vegetation:
             spin.set_from_axis_angle(random.uniform(0, 360), Vec3(0, 0, 1))
             quat = spin * quat
 
-        ts = TransformState.make_pos_quat_scale(pos, quat, Vec3(0.1))
+        ts = TransformState.make_pos_quat_scale(pos, quat, Vec3(self.plant.scale))
         mat = ts.get_mat()
         return [mat.get_cell(r, c) for r in range(4) for c in range(4)]
 
 
-class SkyRockPillars(NodePath):
+class RockPillars(NodePath):
 
     def __init__(self, size=257, grid=3, height=100, heightmap_path=None, texmap_path=None, debug=False):
         super().__init__(BulletRigidBodyNode('rock_pillars'))
@@ -710,13 +720,13 @@ class SkyRockPillars(NodePath):
     def create_rock_pillars(self, size, grid, height, heightmap_path, texmap_path, debug):
         self.terrain = Terrain(parent=self, size=size, grid=grid, height=height)
         heightmap_img, texmap_img = self.terrain.generate(RockPillarTextures, heightmap_path, texmap_path, debug)
-        # To use raycasting to determine where to plant a tree in TownScape, first attach it to bulletWorld.
-        # base.world.attach(self.node())
 
-        town = TownScape(parent=self, building_tex=BrownBuildingTextures)
+        firtree = Tree(parent=self, file_path='firtree/tree1.bam')
+        town = TownScape(parent=self, building_tex=BrownBuildingTextures, tree=firtree)
         non_building_contours = town.generate(texmap_img)
 
-        vegetation = Vegetation(self)
+        plant1 = Plant(parent=self, file_path='models/plants1/plants1.egg')
+        vegetation = Vegetation(parent=self, plant=plant1)
         vegetation.generate(heightmap_img, non_building_contours)
 
 
@@ -732,19 +742,19 @@ class Scene(NodePath):
     def create_rock_pillars(self):
         heightmap_path = 'terrain/8bit_SimplexNoiseBlending_20261123102857.png'
         texmap_path = 'terrain/8bit_rock_pillars_texmap_20261109094835.png'
-        rock_pillars = SkyRockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
+        # rock_pillars = RockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
         # rock_pillars = SkyRockPillars(debug=True)
         # rock_pillars.generate(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=False)
         # rock_pillars.generate(debug=True)
-        rock_pillars.reparent_to(base.render)
-        base.world.attach(rock_pillars.node())
-        rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
+        # rock_pillars.reparent_to(base.render)
+        # base.world.attach(rock_pillars.node())
+        # rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
 
-        # # for x, y in ([128, 128], [-128, 128], [-128, -128], [128, -128]):
-        # for x, y in ([128, 128], [-128, 128]):
-        #     rock_pillars = SkyRockPillars(debug=True)
-        #     rock_pillars.set_pos(x, y, rock_pillars.terrain.height / 2)
-        #     rock_pillars.reparent_to(base.render)
+        for x, y in ([128, 0], [-128, 0]):
+            rock_pillars = RockPillars(debug=True)
+            rock_pillars.set_pos(x, y, rock_pillars.terrain.height / 2)
+            rock_pillars.reparent_to(base.render)
+            base.world.attach(rock_pillars.node())
 
     def create_sea(self):
         self.sea = Water(WaterTextures)
