@@ -1,44 +1,43 @@
 import sys
-import types
-from enum import Enum, auto, IntEnum
+from enum import IntEnum
 
+import yaml
 from direct.showbase.ShowBase import ShowBase
 from direct.showbase.ShowBaseGlobal import globalClock
 from direct.showbase.InputStateGlobal import inputState
-from direct.interval.IntervalGlobal import Sequence, Func
-from direct.stdpy import threading
 from panda3d.bullet import BulletWorld, BulletDebugNode
 from panda3d.core import Point3, Vec3, Vec2, Quat, look_at
 from panda3d.core import NodePath
-from panda3d.core import AntialiasAttrib, TransparencyAttrib
+from panda3d.core import AntialiasAttrib
 from panda3d.core import load_prc_file_data
 
 from scene import Scene
 from viewer import Viewer, Motions
-# from spinner.spinner_dots import SpinnerDots
 
 
 load_prc_file_data("", """
     textures-power-2 none
     gl-coordinate-system default
-    window-title Panda3D Voronoi City3
+    window-title Panda3D SeaArchipelago
     filled-wireframe-apply-shader true
     stm-max-views 8
     stm-max-chunk-count 2048
     framebuffer-multisample 1
-    multisamples 2
-    load-file-type p3assimp""")
+    multisamples 2""")
 
 
-class Status(Enum):
+CONFIG_FILE = 'sea_archipelago_config.yaml'
 
-    SCREEN_CHANGE = auto()
-    SCREEN_WAITING = auto()
-    ACTIVE = auto()
-    SCENE_CREATE = auto()
-    SCENE_WAITING = auto()
-    SPINNER_FINISH = auto()
-    SCENE_COMPLETE = auto()
+
+def read_config():
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            config = yaml.safe_load(f)
+
+    except FileNotFoundError:
+        print(f'No such file: {CONFIG_FILE}')
+    else:
+        return config
 
 
 class Mode(IntEnum):
@@ -67,35 +66,32 @@ class SeaArchipelago(ShowBase):
         self.scene = Scene()
         self.scene.reparent_to(self.render)
 
-        self.mode = Mode.ROTATE_CAMERA
-        # self.mode = Mode.FOLLOW_CAMERA
+        config = read_config()
+        self.mode = config['mode']
         self.initialize_for_mode()
 
-        self.clicked = False
-        self.dragging = False
-        self.before_mouse_pos = None
-        self.screen_changed = False
-
-        # self.status = Status.ACTIVE
-        # self.status = Status.SCENE_CREATE
-        # self.view = View.SKY
+        if self.mode != Mode.FOLLOW_CAMERA and config['do_positioning']:
+            self.setup_camera_positioning()
 
         self.accept('escape', sys.exit)
-        self.accept('mouse1', self.mouse_click)
-        self.accept('mouse1-up', self.mouse_release)
         self.accept('t', self.toggle_debug)
-        self.accept('v', self.toggle_view)
         self.accept('w', self.toggle_wireframe)
-
-        # viewer control
-        inputState.watch_with_modifiers(Motions.FORWARD, 'arrow_up')
-        inputState.watch_with_modifiers(Motions.BACKWARD, 'arrow_down')
-        inputState.watch_with_modifiers(Motions.LEFT, 'arrow_left')
-        inputState.watch_with_modifiers(Motions.RIGHT, 'arrow_right')
-        inputState.watch_with_modifiers(Motions.DOWN, 'd')
-        inputState.watch_with_modifiers(Motions.UP, 'u')
-
         self.taskMgr.add(self.update, 'update')
+
+    def setup_camera_positioning(self):
+        self.target = self.camera
+        self.accept('x', self.positioning, ['x', 1])
+        self.accept('shift-x', self.positioning, ['x', -1])
+        self.accept('y', self.positioning, ['y', 1])
+        self.accept('shift-y', self.positioning, ['y', -1])
+        self.accept('z', self.positioning, ['z', 1])
+        self.accept('shift-z', self.positioning, ['z', -1])
+        self.accept('h', self.positioning, ['h', 1])
+        self.accept('shift-h', self.positioning, ['h', -1])
+        self.accept('p', self.positioning, ['p', 1])
+        self.accept('shift-p', self.positioning, ['p', -1])
+        self.accept('r', self.positioning, ['r', 1])
+        self.accept('shift-r', self.positioning, ['r', -1])
 
     def toggle_debug(self):
         if self.debug.is_hidden():
@@ -103,8 +99,35 @@ class SeaArchipelago(ShowBase):
         else:
             self.debug.hide()
 
-    def toggle_view(self):
-        self.status = Status.SCREEN_CHANGE
+    def positioning(self, key, direction):
+        distance = 1
+        angle = 5
+        pos = Point3()
+        hpr = Vec3()
+
+        match key:
+            case 'x':
+                pos.x = distance * direction
+
+            case 'y':
+                pos.y = distance * direction
+
+            case 'z':
+                pos.z = distance * direction
+
+            case 'h':
+                hpr.x = angle * direction
+
+            case 'p':
+                hpr.y = angle * direction
+
+            case 'r':
+                hpr.x = angle * direction
+
+        pos = self.target.get_pos() + pos
+        hpr = self.target.get_hpr() + hpr
+        self.target.set_pos_hpr(pos, hpr)
+        print(f'camera pos: {pos}, hpr: {hpr}')
 
     def init_rotate_camera_mode(self):
         self.accept('mouse1', self.mouse_click)
@@ -112,7 +135,6 @@ class SeaArchipelago(ShowBase):
         self.clicked = False
         self.dragging = False
         self.before_mouse_pos = None
-        self.screen_changed = False
 
     def init_follow_camera_mode(self):
         inputState.watch_with_modifiers(Motions.FORWARD, 'arrow_up')
@@ -129,57 +151,27 @@ class SeaArchipelago(ShowBase):
         hpr = quat.get_hpr()
         return hpr
 
-    def setup_fixed_camera(self, camera_pos, look_pos, fov):
-        self.camera.set_pos(camera_pos)
-        self.floater = NodePath('floater')
-        self.floater.set_pos(look_pos)
-        self.floater.reparent_to(self.render)
-        self.camera.look_at(self.floater)
-        self.camLens.set_fov(fov)
-
-    def setup_follow_camera(self, camera_pos, look_pos, fov):
-        hpr = self.get_hpr_from_lookat(camera_pos, look_pos)
-        self.viewer = Viewer()
-        self.viewer.set_pos_hpr(camera_pos, hpr)
-        self.viewer.reparent_to(self.render)
-        self.camera.reparent_to(self.viewer)
-        self.camLens.set_fov(fov)
-
-    def setup_rotate_camera(self, camera_pos, look_pos, fov, near=1):
-        self.camera_root = NodePath('camera_root')
-        self.camera_root.reparent_to(self.render)
-
-        self.camera.reparent_to(self.camera_root)
-        self.camera.set_pos(camera_pos)
-        self.camera.look_at(look_pos)
-
-        self.camLens.set_fov(fov)
-        self.camLens.set_near_far(near, 100000)
-
     def initialize_for_mode(self):
         fov = 30
 
         match self.mode:
             case Mode.FIXED_CAMERA | Mode.FOLLOW_CAMERA:
-                # camera_pos = Point3(180, -700, 30)
-                camera_pos = Point3(-400, -400, 200)
-                look_pos = Point3(-84, 80, -8)
 
                 if self.mode == Mode.FIXED_CAMERA:
-                    camera_pos = Point3(-300, -300, 150),
-                    look_pos = Point3(100, 100, 0),
-
-                    self.setup_fixed_camera(camera_pos, look_pos, fov)
+                    pos = Point3(-144.24, -351.73, 339.15)
+                    hpr = Point3(-7.85, -31.93, 0)
+                    self.setup_fixed_camera(pos, hpr, fov)
                 else:
-                    self.setup_follow_camera(camera_pos, look_pos, fov)
+                    pos = Point3(-151.24, -314.73, 339.15)
+                    hpr = Point3(-12.85, -31.93, 0)
+                    self.setup_follow_camera(pos, hpr, fov)
                     self.init_follow_camera_mode()
 
             case Mode.ROTATE_CAMERA:
-                camera_pos = Point3(-400, -400, 250)
-                # camera_pos = Point3(0, 0, 1000)
-                look_pos = Point3(0, 0, 0)
-                look_pos = Point3(0, 0, 0)
-                self.setup_rotate_camera(camera_pos, look_pos, fov)
+                pos = Point3(-165.24, -365.73, 357.15)
+                hpr = Vec3(-12.85, -31.93, 0)
+                self.setup_rotate_camera(pos, hpr, fov)
+                self.target = self.camera
                 self.init_rotate_camera_mode()
 
             case _:
@@ -187,6 +179,25 @@ class SeaArchipelago(ShowBase):
                     f'Invalid value: {self.mode}; '
                     f'Valid values: {Mode.convert_to_str()}.'
                 )
+
+    def setup_fixed_camera(self, camera_pos, hpr, fov):
+        self.camera.set_pos_hpr(camera_pos, hpr)
+        self.camLens.set_fov(fov)
+
+    def setup_follow_camera(self, camera_pos, hpr, fov):
+        self.viewer = Viewer()
+        self.viewer.set_pos_hpr(camera_pos, hpr)
+        self.viewer.reparent_to(self.render)
+        self.camera.reparent_to(self.viewer)
+        self.camLens.set_fov(fov)
+
+    def setup_rotate_camera(self, camera_pos, hpr, fov, near=10):
+        self.camera_root = NodePath('camera_root')
+        self.camera_root.reparent_to(self.render)
+        self.camera.reparent_to(self.camera_root)
+        self.camera.set_pos_hpr(camera_pos, hpr)
+        self.camLens.set_fov(fov)
+        self.camLens.set_near_far(near, 100000)
 
     def mouse_click(self):
         self.dragging = True
@@ -245,7 +256,6 @@ class SeaArchipelago(ShowBase):
         dt = globalClock.get_dt()
 
         match self.mode:
-
             case Mode.FOLLOW_CAMERA:
                 direction = self.watch_keyboard()
                 self.viewer.control(direction, dt)
@@ -261,56 +271,6 @@ class SeaArchipelago(ShowBase):
         self.scene.sky.update(self.camera.get_pos(self.render))
         self.world.do_physics(dt)
         return task.cont
-
-    # def update(self, task):
-    #     dt = globalClock.get_dt()
-
-    #     match self.status:
-
-    #         case Status.SCREEN_CHANGE:
-    #             self.fade_camera()
-    #             self.status = Status.SCREEN_WAITING
-
-    #         case Status.SCREEN_WAITING:
-    #             if self.screen_changed:
-    #                 self.view = View.GROUND if self.view == View.SKY else View.SKY
-    #                 self.status = Status.ACTIVE
-
-    #         case Status.ACTIVE:
-    #             if self.view == View.GROUND:
-    #                 direction = self.watch_keyboard()
-    #                 self.viewer.control(direction, dt)
-
-    #             if self.mouseWatcherNode.has_mouse():
-    #                 mouse_pos = self.mouseWatcherNode.get_mouse()
-
-    #                 if self.view == View.SKY and self.dragging:
-    #                     if globalClock.get_frame_time() - self.dragging_start_time >= 0.2:
-    #                         self.rotate_camera(mouse_pos, dt)
-
-    #         # case Status.SCENE_CREATE:
-    #         #     self.spinner = SpinnerDots(dot_color=(1., 1., 1., .8))
-    #         #     self.scene_create_thread = threading.Thread(target=self.scene.setup_scene)
-    #         #     self.scene_create_thread.start()
-    #         #     self.status = Status.SCENE_WAITING
-
-    #         # case Status.SCENE_WAITING:
-    #         #     self.spinner.update()
-
-    #         #     if not self.scene_create_thread.is_alive():
-    #         #         self.status = Status.SPINNER_FINISH
-
-    #         # case Status.SPINNER_FINISH:
-    #         #     if self.spinner.finish():
-    #         #         self.spinner.destroy()
-    #         #         self.status = Status.SCENE_COMPLETE
-
-    #         # case Status.SCENE_COMPLETE:
-    #         #     self.scene.reparent_to(self.render)
-    #         #     self.status = Status.ACTIVE
-
-    #     self.world.do_physics(dt)
-    #     return task.cont
 
 
 if __name__ == '__main__':

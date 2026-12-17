@@ -628,8 +628,11 @@ class Vegetation:
     def generate(self, heightmap_arr, contours_li):
         vegetation_map = self.create_vegetation_map(heightmap_arr, contours_li)
 
-        if not (indices := np.argwhere(
-                (self.lower_limit < vegetation_map) & (vegetation_map < self.upper_limit))).size:
+        # if not (indices := np.argwhere(
+        #         (self.lower_limit < vegetation_map) & (vegetation_map < self.upper_limit))).size:
+        #     return
+
+        if not (indices := np.argwhere(self.lower_limit < vegetation_map)).size:
             return
 
         values = vegetation_map[indices[:, 0], indices[:, 1]]
@@ -750,8 +753,8 @@ class Scene(NodePath):
         # base.world.attach(rock_pillars.node())
         # rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
 
-        for x, y in ([128, 0], [-128, 0]):
-            rock_pillars = RockPillars(debug=True)
+        for x, y in ([-64, 128], [64, -128]):
+            rock_pillars = RockPillars(debug=False)
             rock_pillars.set_pos(x, y, rock_pillars.terrain.height / 2)
             rock_pillars.reparent_to(base.render)
             base.world.attach(rock_pillars.node())
