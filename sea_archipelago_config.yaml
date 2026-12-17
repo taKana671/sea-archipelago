@@ -1,0 +1,3 @@
+# FIXED_CAMERA: 1, FOLLOW_CAMERA: 2, ROTATE_CAMERA: 3
+mode: 2
+do_positioning: true
