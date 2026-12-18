@@ -12,14 +12,22 @@ This repository is the second installment in the archipelago series.
 The first installment, [sky-archipelago](https://github.com/taKana671/sky-archipelago) featured islands floating in a sea of clouds, but this time, the islands float on the ocean. The theme is to create almost everything procedurally.
 
 
+https://github.com/user-attachments/assets/aae30948-8f8b-4e31-966e-ef98092b633e
+
+<br>
+
 The ocean is rendered by animating the vertices of a transparent, flat 3D plane using a shader to simulate waves.
 Colors are drawn in concentric circles on the plane, and the colors at the edges of the circles are blurred.
+<br>
 
 The terrain is based on dynamically generated Voronoi noise.
 I excluded Voronoi cells with clipped edges and created a heightmap image by applying a gradient to the peripheries of the remaining cells.
 Then, I overlaid a different noise pattern within the cells.
 I performed a further Voronoi subdivision on the remaining cells, dynamically generated 3D models from the vertices of each cell, and stacked these 3D models like building blocks to construct houses.
 I subtracted the areas occupied by the houses from the original cells, used functions like `cv2.connectedComponentsWithStats` and `cv2.distanceTransform` to identify locations for planting trees within the remaining areas, and placed tree models there.
+
+
+<img width="1138" height="698" alt="maps" src="https://github.com/user-attachments/assets/3f297fe5-28f9-4b6e-8f8f-73065b851612" />
 
 
 # Requirements
