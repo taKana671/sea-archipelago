@@ -1,0 +1,12 @@
+[submodule "noise"]
+	path = noise
+	url = https://github.com/taKana671/NoiseTexture.git
+[submodule "shapes"]
+	path = shapes
+	url = https://github.com/taKana671/shapes.git
+[submodule "texture_generator"]
+	path = texture_generator
+	url = https://github.com/taKana671/texture-generator.git
+[submodule "voronoi_generator"]
+	path = voronoi_generator
+	url = https://github.com/taKana671/voronoi_generator.git
