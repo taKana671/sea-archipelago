@@ -80,7 +80,6 @@ class Sky(NodePath):
         self.sphere.set_bin('background', 0)
         self.sphere.set_depth_write(False)
         self.sphere.set_light_off()
-        # self.sphere.set_fog_off()
 
     def setup_shader(self, sun_dir):
         shader = Shader.load(Shader.SL_GLSL, 'shaders/sky_v.glsl', 'shaders/sky_f.glsl')
@@ -737,21 +736,21 @@ class Scene(NodePath):
 
     def __init__(self):
         super().__init__(PandaNode('scene'))
+        self.developing = False
         self.create_rock_pillars()
         self.create_sea()
         self.generate_sky()
         self.setup_light()
 
     def create_rock_pillars(self):
-        heightmap_path = 'terrain/8bit_SimplexNoiseBlending_20261123102857.png'
-        texmap_path = 'terrain/8bit_rock_pillars_texmap_20261109094835.png'
-        # rock_pillars = RockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
-        # rock_pillars = SkyRockPillars(debug=True)
-        # rock_pillars.generate(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=False)
-        # rock_pillars.generate(debug=True)
-        # rock_pillars.reparent_to(base.render)
-        # base.world.attach(rock_pillars.node())
-        # rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
+        if self.developing:
+            heightmap_path = 'terrain/heightmap_img.png'
+            texmap_path = 'terrain/texmap_img.png'
+            rock_pillars = RockPillars(heightmap_path=heightmap_path, texmap_path=texmap_path, debug=True)
+            rock_pillars.reparent_to(base.render)
+            base.world.attach(rock_pillars.node())
+            rock_pillars.set_pos(0, 0, rock_pillars.terrain.height / 2)
+            return
 
         for x, y in ([-64, 128], [64, -128]):
             rock_pillars = RockPillars(debug=False)
