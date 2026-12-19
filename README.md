@@ -4,7 +4,7 @@
 ![badge](https://img.shields.io/badge/numpy-2.2.6-green.svg)
 ![badge](https://img.shields.io/badge/scipy-1.16.2-green.svg)
 ![badge](https://img.shields.io/badge/shapely-2.1.2-green.svg)
-
+![badge](https://img.shields.io/badge/cv2-4.11-green.svg)
 
 # sea-archipelago
 
